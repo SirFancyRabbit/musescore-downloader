@@ -176,7 +176,35 @@ const downloadSheet = async (resolve, reject) => {
     await sendMessageToPopup('Downloading PDF file', true);
 
     try {
-      pdfFile.download(pdfFileName);
+      if (window.AndroidBridge &&
+          typeof window.AndroidBridge.beginPdfDownload === 'function' &&
+          typeof window.AndroidBridge.appendPdfDownloadChunk === 'function' &&
+          typeof window.AndroidBridge.finishPdfDownload === 'function') {
+        const base64 = await new Promise((resolve, reject) => {
+          try {
+            pdfFile.getBase64(resolve);
+          } catch (error) {
+            reject(error);
+          }
+        });
+        const cleanBase64 = String(base64).replace(/^data:application\\/pdf;base64,/, '');
+
+        if (!window.AndroidBridge.beginPdfDownload(pdfFileName))
+          throw new Error('Android could not create the PDF file');
+
+        const chunkSize = 48 * 1024; // divisible by four for valid Base64 chunks
+        for (let offset = 0; offset < cleanBase64.length; offset += chunkSize) {
+          const chunk = cleanBase64.substring(offset, offset + chunkSize);
+          if (!window.AndroidBridge.appendPdfDownloadChunk(chunk))
+            throw new Error('Android could not write the PDF file');
+        }
+
+        if (!window.AndroidBridge.finishPdfDownload())
+          throw new Error('Android could not finish saving the PDF file');
+      } else {
+        // Keep the regular browser-extension download path unchanged.
+        pdfFile.download(pdfFileName);
+      }
       await sendMessageToPopup('PDF successfully generated', false, true);
       resolve();
     } catch (e) {
@@ -523,5 +551,12 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
-if (window)
-  window.addEventListener('load', setScoreProps);
+if (window) {
+  // The Android app injects this bundle after WebView's onPageFinished callback,
+  // so the page load event may already have fired.
+  if (document.readyState === 'complete') {
+    setTimeout(setScoreProps, 0);
+  } else {
+    window.addEventListener('load', setScoreProps, {once: true});
+  }
+}
