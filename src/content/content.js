@@ -187,7 +187,9 @@ const downloadSheet = async (resolve, reject) => {
             reject(error);
           }
         });
-        const cleanBase64 = String(base64).replace(/^data:application\\/pdf;base64,/, '');
+        const cleanBase64 = String(base64).startsWith('data:application/pdf;base64,')
+          ? String(base64).substring('data:application/pdf;base64,'.length)
+          : String(base64);
 
         if (!window.AndroidBridge.beginPdfDownload(pdfFileName))
           throw new Error('Android could not create the PDF file');
@@ -208,6 +210,9 @@ const downloadSheet = async (resolve, reject) => {
       await sendMessageToPopup('PDF successfully generated', false, true);
       resolve();
     } catch (e) {
+      if (window.AndroidBridge && typeof window.AndroidBridge.cancelPdfDownload === 'function') {
+        window.AndroidBridge.cancelPdfDownload();
+      }
       await sendMessageToPopup('Failed to download PDF file', false, true);
       reject(e);
     }
