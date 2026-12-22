@@ -34,7 +34,7 @@ class MainActivity : Activity() {
         val addressRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         addressBar = EditText(this).apply {
             hint = "Enter a MuseScore page or web address"
-            singleLine = true
+            setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_GO
             setText("https://musescore.com/")
         }
