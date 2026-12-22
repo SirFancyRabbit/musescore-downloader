@@ -355,28 +355,93 @@ const getMediaUrl = async (type, index) => {
 };
 
 const fetchImageUrl = async url => {
-  return await fetch(url, {credentials: 'include'})
-    .then(res => res.blob())
-    .then(async blob => {
-      if (blob.type === 'application/xml') {
-        return '';
-      } else if (blob.type === 'image/svg+xml') {
-        return blob.text();
-      } else {
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result);
-          reader.onerror = reject;
+  try {
+    const response = await fetch(url, {credentials: 'include'});
+    if (!response.ok) {
+      throw new Error(`Image request failed (${response.status})`);
+    }
 
-          if (blob.type === 'binary/octet-stream') {
-            reader.readAsText(blob);
-          } else {
-            reader.readAsDataURL(blob);
+    const blob = await response.blob();
+    const mimeType = (blob.type || '').toLowerCase().split(';')[0];
+
+    if (mimeType === 'image/svg+xml' || mimeType === 'application/svg+xml') {
+      return await blob.text();
+    }
+
+    if (mimeType === 'application/xml' || mimeType === 'text/xml' ||
+        mimeType === 'text/html' || mimeType === 'application/xhtml+xml') {
+      throw new Error(`Expected an image but received ${mimeType}`);
+    }
+
+    // pdfmake only accepts PNG/JPEG data URLs for raster images. Some MuseScore
+    // image endpoints (and Android WebView responses) label image bytes as
+    // application/octet-stream, so inspect the actual file signature instead
+    // of trusting the response Content-Type.
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const isPng = bytes.length >= 8 &&
+      bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e &&
+      bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a &&
+      bytes[6] === 0x1a && bytes[7] === 0x0a;
+    const isJpeg = bytes.length >= 3 &&
+      bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+
+    if (!isPng && !isJpeg && bytes.length === 0) {
+      throw new Error('The image response was empty');
+    }
+
+    const sourceType = isPng ? 'image/png' : isJpeg ? 'image/jpeg' : mimeType;
+    const imageBlob = new Blob([bytes], {
+      type: sourceType && sourceType.startsWith('image/') ? sourceType : 'application/octet-stream'
+    });
+    const objectUrl = URL.createObjectURL(imageBlob);
+
+    try {
+      // Re-encode non-PNG/JPEG formats (for example WebP) as PNG. This also
+      // ensures the data passed to pdfmake is a recognised image data URL.
+      const dataUrl = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth || image.width;
+            canvas.height = image.naturalHeight || image.height;
+            if (!canvas.width || !canvas.height) {
+              reject(new Error('Downloaded image has invalid dimensions'));
+              return;
+            }
+            const context = canvas.getContext('2d');
+            if (!context) {
+              reject(new Error('Could not create image canvas'));
+              return;
+            }
+            context.drawImage(image, 0, 0);
+            resolve(canvas.toDataURL('image/png'));
+          } catch (error) {
+            reject(error);
           }
-        }) || '';
+        };
+        image.onerror = () => reject(new Error('Downloaded file is not a supported image'));
+        image.src = objectUrl;
+      });
+
+      // Preserve the original PNG/JPEG bytes where possible; use the PNG
+      // canvas output for formats pdfmake cannot decode itself.
+      if (isPng || isJpeg) {
+        const reader = new FileReader();
+        return await new Promise((resolve, reject) => {
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(imageBlob);
+        });
       }
-    })
-    .catch(console.error);
+      return dataUrl;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch (error) {
+    console.error('[msd] Could not retrieve/convert score image:', error);
+    return '';
+  }
 };
 
 const buildPdf = async () => {
