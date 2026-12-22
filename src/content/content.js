@@ -265,7 +265,8 @@ export const sendMessageToPopup = async (message, loading = false, reset = false
 
   browser.runtime.sendMessage({message, loading, reset}).catch(() => null);
 
-  if (isOnMobile)
+  // Android has native progress UI; do not rewrite the host page's body.
+  if (isOnMobile && !window.AndroidBridge)
     showMobilePopupMessage(message, loading);
 };
 
