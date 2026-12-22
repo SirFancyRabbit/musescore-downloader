@@ -1,9 +1,7 @@
 package com.sirfancyrabbit.musescorepdf
 
 import android.app.Activity
-import android.app.DownloadManager
 import android.content.ContentValues
-import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -17,7 +15,6 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
-import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -122,10 +119,14 @@ class MainActivity : Activity() {
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setSupportMultipleWindows(false)
             CookieManager.getInstance().setAcceptCookie(true)
-            addJavascriptInterface(this@MainActivity, "AndroidBridge")
 
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    if (isMuseScoreHost(Uri.parse(url.orEmpty()).host.orEmpty())) {
+                        view?.addJavascriptInterface(this@MainActivity, "AndroidBridge")
+                    } else {
+                        view?.removeJavascriptInterface("AndroidBridge")
+                    }
                     addressBar.setText(url.orEmpty())
                     progressBar.visibility = View.VISIBLE
                     progressBar.progress = 0
@@ -157,12 +158,6 @@ class MainActivity : Activity() {
                     progressBar.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
                 }
             }
-            setDownloadListener(PdfDownloadListener(this@MainActivity) { message ->
-                runOnUiThread {
-                    statusText.text = message
-                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                }
-            })
         }
 
         root.addView(webView, LinearLayout.LayoutParams(
@@ -281,9 +276,8 @@ class MainActivity : Activity() {
     // declarativeNetRequest. A WebView has no extension API, so the Android
     // app proxies only the score-media requests that need those headers.
     private fun proxyMediaRequest(request: WebResourceRequest): WebResourceResponse {
-        var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(request.url.toString()).openConnection() as HttpURLConnection).apply {
+            val connection = (URL(request.url.toString()).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
                 connectTimeout = 20000
                 readTimeout = 30000
@@ -349,8 +343,6 @@ class MainActivity : Activity() {
                 headers,
                 ByteArrayInputStream("Could not retrieve score media".toByteArray())
             )
-        } finally {
-            // The response stream owns the connection while WebView reads it.
         }
     }
 
@@ -534,53 +526,5 @@ class MainActivity : Activity() {
 
     companion object {
         private const val STORAGE_PERMISSION_REQUEST = 4107
-    }
-}
-
-private class PdfDownloadListener(
-    private val context: Context,
-    private val notify: (String) -> Unit
-) : DownloadListener {
-    override fun onDownloadStart(
-        url: String, userAgent: String, contentDisposition: String,
-        mimeType: String, contentLength: Long
-    ) {
-        val uri = Uri.parse(url)
-        val isPdf = mimeType.equals("application/pdf", true) ||
-            contentDisposition.contains(".pdf", true) ||
-            uri.lastPathSegment?.endsWith(".pdf", true) == true
-        if (!isPdf) { notify("This app currently downloads PDF files only."); return }
-        if (uri.scheme != "https" && uri.scheme != "http") {
-            notify("This download link is not supported."); return
-        }
-        try {
-            val name = fileName(contentDisposition, uri)
-            val request = DownloadManager.Request(uri).apply {
-                setTitle(name)
-                setDescription("Downloading PDF")
-                setMimeType("application/pdf")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setAllowedOverMetered(true)
-                setAllowedOverRoaming(false)
-                addRequestHeader("User-Agent", userAgent)
-                CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            }
-            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            manager.enqueue(request)
-            notify("PDF download started. Check your Downloads folder.")
-        } catch (_: Exception) {
-            notify("Could not start this PDF download. The site may require an in-page download.")
-        }
-    }
-
-    private fun fileName(disposition: String, uri: Uri): String {
-        val fromDisposition = Regex("""filename\*?=(?:UTF-8''|")?([^";]+)""", RegexOption.IGNORE_CASE)
-            .find(disposition)?.groupValues?.getOrNull(1)
-        val candidate = fromDisposition ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
-            ?: "musescore-sheet.pdf"
-        val cleaned = candidate.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("""[^A-Za-z0-9._ -]"""), "_").trim().take(120)
-        return if (cleaned.endsWith(".pdf", true)) cleaned else "$cleaned.pdf"
     }
 }
