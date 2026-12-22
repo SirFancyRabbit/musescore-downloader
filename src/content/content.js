@@ -557,12 +557,61 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
+const watchAndroidSpaNavigation = () => {
+  if (!window.AndroidBridge || window.__msdAndroidRouteWatcher)
+    return;
+
+  window.__msdAndroidRouteWatcher = true;
+  let lastUrl = window.location.href;
+
+  const refreshForCurrentRoute = () => {
+    setTimeout(async () => {
+      if (window.location.href === lastUrl)
+        return;
+
+      lastUrl = window.location.href;
+      firstImage = '';
+      scoreUrl = '';
+      scoreName = '';
+      scoreComposer = '';
+      scoreId = '';
+      scorePagesSum = 0;
+      pdfFile = null;
+      isInitFunctionOver = false;
+
+      const retryReadScore = async attempt => {
+        await setScoreProps();
+        if (!isScoreIdValid(scoreId) && attempt < 10) {
+          setTimeout(() => retryReadScore(attempt + 1), 200);
+        }
+      };
+      retryReadScore(0);
+    }, 500);
+  };
+
+  for (const method of ['pushState', 'replaceState']) {
+    const original = history[method].bind(history);
+    history[method] = (...args) => {
+      const result = original(...args);
+      refreshForCurrentRoute();
+      return result;
+    };
+  }
+  window.addEventListener('popstate', refreshForCurrentRoute);
+};
+
 if (window) {
   // The Android app injects this bundle after WebView's onPageFinished callback,
   // so the page load event may already have fired.
   if (document.readyState === 'complete') {
-    setTimeout(setScoreProps, 0);
+    setTimeout(() => {
+      setScoreProps();
+      watchAndroidSpaNavigation();
+    }, 0);
   } else {
-    window.addEventListener('load', setScoreProps, {once: true});
+    window.addEventListener('load', () => {
+      setScoreProps();
+      watchAndroidSpaNavigation();
+    }, {once: true});
   }
 }
