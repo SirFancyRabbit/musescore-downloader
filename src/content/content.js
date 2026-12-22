@@ -180,30 +180,90 @@ const downloadSheet = async (resolve, reject) => {
           typeof window.AndroidBridge.beginPdfDownload === 'function' &&
           typeof window.AndroidBridge.appendPdfDownloadChunk === 'function' &&
           typeof window.AndroidBridge.finishPdfDownload === 'function') {
-        // pdfmake 0.2.x returns a Promise from getBase64(); it does not
-        // accept a callback. Awaiting the Promise ensures the export completes.
-        await sendMessageToPopup('Preparing generated PDF data', true);
-        const base64 = await pdfFile.getBase64();
-        if (typeof base64 !== 'string' || base64.length === 0) {
-          throw new Error('PDF generation returned empty data');
+        // pdfmake 0.2.23 exposes getStream() as a PDFKit readable stream.
+        // Stream the PDF straight into Android so large scores do not require a
+        // second, full-size Base64 copy in WebView memory.
+        await sendMessageToPopup('Preparing PDF stream', true);
+        const pdfStream = pdfFile.getStream();
+        if (!pdfStream || typeof pdfStream.on !== 'function' || typeof pdfStream.end !== 'function') {
+          throw new Error('PDF generator did not provide a readable stream');
         }
-        const cleanBase64 = String(base64).startsWith('data:application/pdf;base64,')
-          ? String(base64).substring('data:application/pdf;base64,'.length)
-          : String(base64);
 
         await sendMessageToPopup('Saving PDF to Downloads', true);
-        if (!window.AndroidBridge.beginPdfDownload(pdfFileName))
+        if (!window.AndroidBridge.beginPdfDownload(pdfFileName)) {
           throw new Error('Android could not create the PDF file');
-
-        const chunkSize = 48 * 1024; // divisible by four for valid Base64 chunks
-        for (let offset = 0; offset < cleanBase64.length; offset += chunkSize) {
-          const chunk = cleanBase64.substring(offset, offset + chunkSize);
-          if (!window.AndroidBridge.appendPdfDownloadChunk(chunk))
-            throw new Error('Android could not write the PDF file');
         }
 
-        if (!window.AndroidBridge.finishPdfDownload())
-          throw new Error('Android could not finish saving the PDF file');
+        await new Promise((resolve, reject) => {
+          let settled = false;
+          let totalBytes = 0;
+          let chunkCount = 0;
+          const timeout = setTimeout(() => {
+            fail(new Error('PDF export timed out while writing to Downloads'));
+          }, 180000);
+
+          const cleanup = () => clearTimeout(timeout);
+          const fail = error => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            try {
+              if (typeof pdfStream.destroy === 'function') pdfStream.destroy();
+            } catch (_) {}
+            reject(error instanceof Error ? error : new Error(String(error)));
+          };
+
+          pdfStream.on('data', chunk => {
+            if (settled) return;
+            try {
+              const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+              let binary = '';
+              for (let i = 0; i < bytes.length; i++) {
+                binary += String.fromCharCode(bytes[i]);
+              }
+              const encodedChunk = btoa(binary);
+
+              if (!window.AndroidBridge.appendPdfDownloadChunk(encodedChunk)) {
+                throw new Error('Android could not write a PDF data chunk');
+              }
+
+              totalBytes += bytes.length;
+              chunkCount++;
+              if (chunkCount % 20 === 0) {
+                const progress = Math.round(totalBytes / 1024);
+                window.AndroidBridge.onProgress(
+                  'Saving PDF to Downloads (' + progress + ' KB)',
+                  true,
+                  false
+                );
+              }
+            } catch (error) {
+              fail(error);
+            }
+          });
+
+          pdfStream.on('end', () => {
+            if (settled) return;
+            try {
+              if (!window.AndroidBridge.finishPdfDownload()) {
+                throw new Error('Android could not finish saving the PDF file');
+              }
+              settled = true;
+              cleanup();
+              resolve();
+            } catch (error) {
+              fail(error);
+            }
+          });
+
+          pdfStream.on('error', fail);
+
+          try {
+            pdfStream.end();
+          } catch (error) {
+            fail(error);
+          }
+        });
       } else {
         // Keep the regular browser-extension download path unchanged.
         pdfFile.download(pdfFileName);
