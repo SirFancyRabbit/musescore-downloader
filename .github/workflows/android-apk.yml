@@ -4,6 +4,12 @@ on:
   push:
     paths:
       - "android-app/**"
+      - "src/android/**"
+      - "src/content/**"
+      - "src/modules/**"
+      - "package.json"
+      - "package-lock.json"
+      - "webpack.android.js"
       - ".github/workflows/android-apk.yml"
 permissions:
   contents: read
@@ -12,6 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install JavaScript dependencies
+        run: npm ci
+      - name: Build Android PDF generator bundle
+        run: npm run build:android
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
