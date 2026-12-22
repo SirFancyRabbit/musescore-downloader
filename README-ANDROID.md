@@ -1,23 +1,34 @@
 # MuseScore PDF Browser for Android
 
-A separate Kotlin Android app. It does not package or execute the Chrome extension.
+An Android WebView browser with the MuseScore Downloader's **generated-PDF** feature built in.
 
-## First-version features
-- Opens MuseScore in an Android WebView.
-- Address bar, Back, Forward, Refresh and Home controls.
-- Uses Android DownloadManager for PDF links exposed by the page.
-- Saves completed PDFs to the device Downloads folder.
-- Uses the WebView user agent and page cookies for normal authenticated downloads.
+## Download a generated score PDF
 
-The app only handles PDF links exposed to the browser and that the signed-in user is permitted to download. It does not extract private media URLs, defeat access controls, or unlock restricted scores. JavaScript/blob-based or app-specific download flows are not supported by this basic version.
+1. Install and open the APK.
+2. Sign in to MuseScore in the app, then open a score page.
+3. Tap **Download Generated PDF** in the app toolbar.
+4. The app runs the same score-page image retrieval and `pdfmake` generation code used by the browser extension.
+5. The generated PDF is saved to the device's **Downloads** folder.
+
+This button does not follow MuseScore's own PDF download links. It builds the PDF from the score-page images available to the signed-in browser session. It does not unlock restricted scores or bypass MuseScore access controls.
+
+The APK also keeps a normal browser address bar with Back, Forward, Refresh and Home controls.
 
 ## Build locally
-Requirements: Android Studio or Android SDK, JDK 17, and Gradle 8.9.
-From the android-app directory run:
 
+Requirements: Node.js 22, JDK 17, Android SDK, and Gradle 8.9.
+
+From the repository root:
+
+    npm ci
+    npm run build:android
+    cd android-app
     gradle assembleDebug
 
-APK output: app/build/outputs/apk/debug/app-debug.apk
+The JavaScript bundle is generated at `android-app/app/src/main/assets/musescore-downloader.js` before the Android build.
+
+APK output: `android-app/app/build/outputs/apk/debug/app-debug.apk`
 
 ## Build with GitHub Actions
-The workflow at .github/workflows/android-apk.yml runs when the Android project changes, or can be started manually from the Actions tab. Download the musescore-pdf-browser-debug-apk artifact from the completed run. This is a debug APK for testing, not a Play Store release.
+
+The workflow at `.github/workflows/android-apk.yml` builds the JavaScript bundle and APK. It runs when the Android app, its PDF-generation code, or its build configuration changes, and can also be started manually from the Actions tab. Download the `musescore-pdf-browser-debug-apk` artifact from the completed run. This is a debug APK for testing, not a Play Store release.
