@@ -180,17 +180,18 @@ const downloadSheet = async (resolve, reject) => {
           typeof window.AndroidBridge.beginPdfDownload === 'function' &&
           typeof window.AndroidBridge.appendPdfDownloadChunk === 'function' &&
           typeof window.AndroidBridge.finishPdfDownload === 'function') {
-        const base64 = await new Promise((resolve, reject) => {
-          try {
-            pdfFile.getBase64(resolve);
-          } catch (error) {
-            reject(error);
-          }
-        });
+        // pdfmake 0.2.x returns a Promise from getBase64(); it does not
+        // accept a callback. Awaiting the Promise ensures the export completes.
+        await sendMessageToPopup('Preparing generated PDF data', true);
+        const base64 = await pdfFile.getBase64();
+        if (typeof base64 !== 'string' || base64.length === 0) {
+          throw new Error('PDF generation returned empty data');
+        }
         const cleanBase64 = String(base64).startsWith('data:application/pdf;base64,')
           ? String(base64).substring('data:application/pdf;base64,'.length)
           : String(base64);
 
+        await sendMessageToPopup('Saving PDF to Downloads', true);
         if (!window.AndroidBridge.beginPdfDownload(pdfFileName))
           throw new Error('Android could not create the PDF file');
 
